@@ -27,7 +27,6 @@ textarea::placeholder{color:#8a6a64}
 select{height:48px;padding:0 10px;background:#ffffff26;color:#fff;font-size:16px}option{color:#2a0f0c;background:#fff}
 .opts{flex-wrap:wrap}.row .wide{flex:1 0 100%}.wide select{flex:1;width:100%}
 #send{flex:1;background:#2a0f0c;color:#fff;font-size:18px}button:disabled{opacity:.5;cursor:default}
-#new{width:100%;margin-top:12px;background:#fff;color:#a81b10}#new[hidden]{display:none}
 #help{font-size:15px;margin-top:12px}
 #err{font-size:15px;font-weight:700}#err:not(:empty){margin-top:10px}
 main{padding:20px 16px 48px}h2{font-size:17px;margin:0 0 4px}
@@ -49,7 +48,6 @@ li.now span{color:var(--now);font-weight:700}
 <div class="row"><button id="send" disabled>모두에게 읽어주기</button></div>
 </form>
 <p id="err" role="alert"></p>
-<button id="new" hidden>새 버전이 나왔어요. 눌러서 새로고침</button>
 <p id="help">소리가 안 들리면 무음 모드를 끄고 미디어 볼륨을 올려 보세요.</p>
 </header>
 <main><h2>최근 메시지</h2><p id="hint">누르면 이 기기에서만 다시 읽어요. 듣는 동안 화면을 켜 두세요.</p><ul id="log"></ul></main>
@@ -204,13 +202,12 @@ document.addEventListener('visibilitychange',()=>{
 addEventListener('pagehide',()=>{if(key)cast({k:'on',from:me,bye:true},true).catch(()=>{})});
 addEventListener('hashchange',()=>location.reload());
 
-/* 새 버전 확인: 소리를 안 켰고 쓰던 글이 없으면 바로, 아니면 버튼으로 */
+/* 새 버전 확인: 소리를 안 켰고 쓰던 글이 없으면 조용히 새로고침 */
 var ver;
 async function check(){
   try{const r=await fetch(location.pathname,{cache:'no-store'});if(!r.ok)return;const t=await r.text();
-    if(ver===undefined)ver=t;else if(t!==ver){if(!on&&!$('text').value)location.reload();else $('new').hidden=false}}catch{}
+    if(ver===undefined)ver=t;else if(t!==ver){if(!on&&!$('text').value)location.reload()}}catch{}
 }
-$('new').onclick=()=>location.reload();
 check();setInterval(check,60000);
 
 (async()=>{
