@@ -25,6 +25,7 @@ textarea::placeholder{color:#8a6a64}
 .row{display:flex;gap:10px;margin-top:10px;align-items:center}
 .row label{display:flex;gap:8px;align-items:center;font-size:15px;flex:none}
 select{height:48px;padding:0 10px;background:#ffffff26;color:#fff;font-size:16px}option{color:#2a0f0c;background:#fff}
+.opts{flex-wrap:wrap}.row .wide{flex:1 0 100%}.wide select{flex:1;width:100%}
 #send{flex:1;background:#2a0f0c;color:#fff;font-size:18px}button:disabled{opacity:.5;cursor:default}
 #new{width:100%;margin-top:12px;background:#fff;color:#a81b10}#new[hidden]{display:none}
 #help{font-size:15px;margin-top:12px}
@@ -42,8 +43,9 @@ li.now span{color:var(--now);font-weight:700}
 <button id="power" aria-pressed="false">눌러서 이 기기 소리 켜기</button>
 <form id="f">
 <textarea id="text" maxlength="500" aria-label="읽어줄 말" placeholder="읽어줄 말을 쓰세요"></textarea>
-<div class="row"><label for="rate">속도<select id="rate"><option value=".8">느리게</option><option value="1" selected>보통</option><option value="1.3">빠르게</option></select></label>
-</div>
+<div class="row opts"><label class="wide" for="voice">목소리<select id="voice"><option value="">기본</option></select></label>
+<label for="rate">속도<select id="rate"><option value=".8">느리게</option><option value="1" selected>보통</option><option value="1.3">빠르게</option></select></label>
+<label for="pitch">톤<select id="pitch"><option value=".6">낮게</option><option value="1" selected>보통</option><option value="1.5">높게</option></select></label></div>
 <div class="row"><button id="send" disabled>모두에게 읽어주기</button></div>
 </form>
 <p id="err" role="alert"></p>
@@ -76,14 +78,27 @@ var err=m=>$('err').textContent=m||'';
 
 /* 읽기 */
 var pick=()=>{const v=synth?.getVoices()||[];return v.find(x=>/^ko/i.test(x.lang)&&x.localService)||v.find(x=>/^ko/i.test(x.lang))};
-synth?.getVoices();
+// 목소리, 속도, 톤은 기기마다 따로 고르고 기억한다
+var listed='';
+function voices(){
+  const all=(synth?.getVoices()||[]).filter(v=>/^ko/i.test(v.lang)),sig=all.map(v=>v.voiceURI).join('|');
+  if(sig===listed)return;listed=sig;
+  const saved=store.get('voice')||'';
+  $('voice').replaceChildren(new Option('기본',''),...all.map(v=>new Option(v.name.replace(/\s*\(?(Korean|한국어|ko[-_]KR).*$/i,'')||v.name,v.voiceURI)));
+  $('voice').value=all.some(v=>v.voiceURI===saved)?saved:'';
+}
+var chosen=()=>$('voice').value&&(synth?.getVoices()||[]).find(v=>v.voiceURI===$('voice').value);
+voices();if(synth)synth.onvoiceschanged=voices;
+[500,1500,4000].forEach(t=>setTimeout(voices,t));
+['rate','pitch'].forEach(i=>{const v=store.get(i);if(v&&[...$(i).options].some(o=>o.value===v))$(i).value=v});
+['voice','rate','pitch'].forEach(i=>$(i).onchange=()=>{store.set(i,$(i).value);if(!on)power(true);queue=queue.filter(m=>!m.demo);queue.push({text:'이 목소리로 읽어요',demo:true});run()});
 var langOf=t=>/[가-힣ㄱ-ㅎ]/.test(t)||!/[a-z]/i.test(t)?'ko-KR':'en-US';
 // 긴 문장은 일부 브라우저에서 중간에 끊기므로 나눠 읽는다
 var split=t=>t.match(/[^.!?。\n]{1,120}(?:[.!?。\n]+|(?=\s)|$)|\S{1,120}/g)||[t];
 function speak(t){return new Promise((ok,no)=>{
   if(!synth||!window.SpeechSynthesisUtterance)return no();
-  const u=keep=new SpeechSynthesisUtterance(t);u.lang=langOf(t);u.rate=+$('rate').value;
-  if(u.lang==='ko-KR'){const v=pick();if(v)u.voice=v}
+  const u=keep=new SpeechSynthesisUtterance(t);u.lang=langOf(t);u.rate=+$('rate').value;u.pitch=+$('pitch').value;
+  const v=chosen()||(u.lang==='ko-KR'&&pick());if(v){u.voice=v;u.lang=v.lang}
   let limit;const first=setTimeout(()=>{synth.cancel();no()},5000);
   const end=f=>()=>{clearTimeout(first);clearTimeout(limit);f()};
   u.onstart=()=>{clearTimeout(first);limit=setTimeout(()=>{synth.cancel();ok()},60000)};
