@@ -1,0 +1,193 @@
+<!DOCTYPE html>
+<html lang="ko"><head><meta charset="utf-8">
+<title>같이 듣는 방송</title>
+<meta name="robots" content="noindex">
+<meta name="referrer" content="no-referrer">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Black+Han+Sans&display=swap">
+<style>
+:root{color-scheme:light dark;--bg:light-dark(#fff,#1b0f0e);--ink:light-dark(#2a0f0c,#ffece8);--top:light-dark(#d92d20,#8f1a12);--line:light-dark(#f0d9d5,#46241f);--dim:light-dark(#7d5952,#c9a29b)}
+:root[data-theme=light]{color-scheme:light}:root[data-theme=dark]{color-scheme:dark}
+*{box-sizing:border-box;min-width:0}
+body{margin:0;background:var(--bg);color:var(--ink);font:17px/1.5 system-ui,"Apple SD Gothic Neo","Noto Sans KR",sans-serif}
+header{background:var(--top);color:#fff;padding:20px 16px 22px}
+header>*,main{max-width:680px;margin-inline:auto}
+h1{font:400 36px/1.05 "Black Han Sans",system-ui,sans-serif;margin:0 auto 6px}
+p{margin:0 auto}#net{font-size:15px;min-height:23px}
+button,textarea,select{font:inherit;border:0;border-radius:12px}
+button{cursor:pointer;min-height:48px;padding:0 18px;font-weight:700}
+:focus-visible{outline:3px solid #ffd2ca;outline-offset:2px}
+main :focus-visible{outline-color:var(--top)}
+#power{display:block;width:100%;margin-block:14px;min-height:64px;font-size:20px;background:#fff;color:#a81b10}
+#power[aria-pressed=true]{background:#ffffff26;color:#fff;min-height:48px;font-size:16px}
+textarea{display:block;width:100%;height:112px;padding:14px;resize:vertical;background:#fff;color:#2a0f0c;font-size:20px}
+textarea::placeholder{color:#8a6a64}
+.row{display:flex;gap:10px;margin-top:10px;align-items:center}
+.row label{display:flex;gap:8px;align-items:center;font-size:15px;flex:none}
+select{height:48px;padding:0 10px;background:#ffffff26;color:#fff;font-size:16px}option{color:#2a0f0c;background:#fff}
+#send{flex:1;background:#2a0f0c;color:#fff;font-size:18px}button:disabled{opacity:.5;cursor:default}
+#new{width:100%;margin-top:12px;background:#fff;color:#a81b10}#new[hidden]{display:none}
+#help{font-size:15px;margin-top:12px}
+#err{font-size:15px;font-weight:700}#err:not(:empty){margin-top:10px}
+main{padding:20px 16px 48px}h2{font-size:17px;margin:0 0 4px}
+main>p{font-size:15px;color:var(--dim)}
+ul{list-style:none;margin:8px 0 0;padding:0}
+li button{display:flex;gap:14px;width:100%;text-align:left;background:none;color:inherit;padding:12px 0;border-radius:0;border-bottom:1px solid var(--line);font-weight:400}
+li span{flex:1;overflow-wrap:anywhere;white-space:pre-wrap}li time{color:var(--dim);font-size:14px;line-height:26px;flex:none}
+li.now span{color:light-dark(#d92d20,#ff9a8c);font-weight:700}
+</style></head><body>
+<header>
+<h1>같이 듣는 방송</h1>
+<p id="net" role="status">연결하는 중…</p>
+<button id="power" aria-pressed="false">눌러서 이 기기 소리 켜기</button>
+<form id="f">
+<textarea id="text" maxlength="500" aria-label="읽어줄 말" placeholder="읽어줄 말을 쓰세요"></textarea>
+<div class="row"><label for="rate">속도<select id="rate"><option value=".8">느리게</option><option value="1" selected>보통</option><option value="1.3">빠르게</option></select></label>
+</div>
+<div class="row"><button id="send" disabled>모두에게 읽어주기</button></div>
+</form>
+<p id="err" role="alert"></p>
+<button id="new" hidden>새 버전이 나왔어요. 눌러서 새로고침</button>
+<p id="help">소리가 안 들리면 무음 모드를 끄고 미디어 볼륨을 올려 보세요.</p>
+</header>
+<main><h2>최근 메시지</h2><p id="hint">누르면 이 기기에서만 다시 읽어요. 듣는 동안 화면을 켜 두세요.</p><ul id="log"></ul></main>
+<script src="mqtt.min.js"></script>
+<script>
+{
+const $=i=>document.getElementById(i), synth=window.speechSynthesis, enc=new TextEncoder(), dec=new TextDecoder();
+const RELAYS=window.TEST_RELAYS||['wss://broker.emqx.io:8084/mqtt','wss://broker.hivemq.com:8884/mqtt','wss://test.mosquitto.org:8081/mqtt'];
+const FRESH=180000, me=rid();
+let on=false, offByHand=false, sending=false, queue=[], busy=false, keep, lock, key, topic, failed;
+let msgs=[]; const seen=new Set(), peers=new Map(), links=[];
+function rid(){return [...crypto.getRandomValues(new Uint8Array(12))].map(x=>x.toString(16).padStart(2,'0')).join('')}
+const store={get(k){try{return localStorage.getItem(k)}catch{return null}},set(k,v){try{localStorage.setItem(k,v)}catch{}}};
+const err=m=>$('err').textContent=m||'';
+
+/* 읽기 */
+const pick=()=>{const v=synth?.getVoices()||[];return v.find(x=>/^ko/i.test(x.lang)&&x.localService)||v.find(x=>/^ko/i.test(x.lang))};
+synth?.getVoices();
+const langOf=t=>/[가-힣ㄱ-ㅎ]/.test(t)||!/[a-z]/i.test(t)?'ko-KR':'en-US';
+// 긴 문장은 일부 브라우저에서 중간에 끊기므로 나눠 읽는다
+const split=t=>t.match(/[^.!?。\n]{1,120}(?:[.!?。\n]+|(?=\s)|$)|\S{1,120}/g)||[t];
+function speak(t){return new Promise((ok,no)=>{
+  if(!synth||!window.SpeechSynthesisUtterance)return no();
+  const u=keep=new SpeechSynthesisUtterance(t);u.lang=langOf(t);u.rate=+$('rate').value;
+  if(u.lang==='ko-KR'){const v=pick();if(v)u.voice=v}
+  let limit;const first=setTimeout(()=>{synth.cancel();no()},5000);
+  const end=f=>()=>{clearTimeout(first);clearTimeout(limit);f()};
+  u.onstart=()=>{clearTimeout(first);limit=setTimeout(()=>{synth.cancel();ok()},60000)};
+  u.onend=end(ok);u.onerror=end(no);
+  synth.resume();synth.speak(u);
+})}
+async function run(){
+  if(busy)return;busy=true;
+  while(queue.length){
+    const m=queue.shift();mark(m.id);
+    try{for(const p of split(m.text)){if(!on)break;if(p.trim())await speak(p)}if(on)err()}
+    catch{if(on)err('이 기기에서 소리를 내지 못했어요. 카카오톡 같은 앱 안이라면 크롬이나 사파리로 열어 보세요.')}
+  }
+  mark();busy=false;
+}
+function mark(id){for(const li of $('log').children)li.classList.toggle('now',!!id&&li.dataset.id===id)}
+function draw(){
+  $('log').replaceChildren(...msgs.slice(0,30).map(m=>{
+    const li=document.createElement('li'),b=document.createElement('button'),s=document.createElement('span'),t=document.createElement('time');
+    s.textContent=m.text;t.textContent=new Date(m.at).toLocaleTimeString('ko-KR',{hour:'numeric',minute:'2-digit'});
+    b.append(s,t);b.onclick=()=>{if(!on)power(true);queue.push(m);run()};
+    li.dataset.id=m.id;li.append(b);return li}));
+}
+async function wake(){try{if(on&&document.visibilityState==='visible')lock=await navigator.wakeLock.request('screen')}catch{}}
+function power(v){
+  on=v;$('power').setAttribute('aria-pressed',v);
+  $('power').textContent=v?'소리 켜짐 (누르면 꺼져요)':'눌러서 이 기기 소리 켜기';
+  if(v)wake();else{queue=[];synth?.cancel();lock?.release?.().catch(()=>{});lock=null}
+  beat();count();
+}
+const start=()=>{power(true);queue.push({text:'소리가 켜졌어요'});run()};
+$('power').onclick=()=>{offByHand=on;if(on)power(false);else start()};
+
+/* 암호화와 중계 */
+async function seal(o){
+  const iv=crypto.getRandomValues(new Uint8Array(12)),c=new Uint8Array(await crypto.subtle.encrypt({name:'AES-GCM',iv},key,enc.encode(JSON.stringify(o))));
+  const out=new Uint8Array(12+c.length);out.set(iv);out.set(c,12);return out;
+}
+const open_=async b=>JSON.parse(dec.decode(await crypto.subtle.decrypt({name:'AES-GCM',iv:b.slice(0,12)},key,b.slice(12))));
+const live=()=>links.filter(c=>c.connected);
+async function cast(o){
+  const b=await seal(o);
+  return Promise.any([...live().map(c=>new Promise((ok,no)=>c.publish(topic,b,{qos:1},e=>e?no(e):ok()))),new Promise((_,no)=>setTimeout(no,8000))]);
+}
+const beat=(hi)=>{if(key&&live().length)cast({k:'on',from:me,on,hi:!!hi}).catch(()=>{})};
+function count(){
+  const now=Date.now();for(const[p,v]of peers)if(now-v.t>50000)peers.delete(p);
+  $('net').textContent=live().length?`${peers.size+1}대 접속, ${[...peers.values()].filter(x=>x.on).length+(on?1:0)}대 소리 켜짐`:'연결하는 중…';
+  sync();
+}
+function take(m,quiet){
+  if(!m||typeof m.id!=='string'||typeof m.text!=='string'||!Number.isFinite(m.at)||seen.has(m.id))return;
+  seen.add(m.id);m={id:m.id,text:m.text.slice(0,500),at:m.at};
+  msgs.push(m);msgs.sort((a,b)=>b.at-a.at);msgs=msgs.slice(0,30);draw();
+  store.set('log-'+topic,JSON.stringify(msgs));
+  if(on&&!quiet&&Date.now()-m.at<FRESH){queue.push(m);run()}
+}
+let reply;
+async function hear(b){
+  let o;try{o=await open_(new Uint8Array(b))}catch{return}
+  if(!o||o.from===me)return;
+  if(o.k==='msg')take(o.m);
+  if(o.k==='log'&&Array.isArray(o.list))for(const m of o.list.slice(0,20).reverse())take(m);
+  if(o.k==='on'){
+    if(o.bye)peers.delete(o.from);else peers.set(o.from,{t:Date.now(),on:o.on===true});count();
+    if(o.hi){ // 새로 들어온(또는 다시 연결된) 기기에 최근 메시지를 알려준다
+      clearTimeout(reply);reply=setTimeout(()=>{beat();if(msgs.length)cast({k:'log',from:me,list:msgs.slice(0,20)}).catch(()=>{})},200+Math.random()*600);
+    }
+  }
+}
+const sync=()=>$('send').disabled=!key||!live().length||sending||!$('text').value.trim();
+$('text').oninput=sync;
+$('text').onkeydown=e=>{if(e.key==='Enter'&&!e.shiftKey&&!e.isComposing){e.preventDefault();if(!$('send').disabled)$('f').requestSubmit()}};
+$('f').onsubmit=async e=>{
+  e.preventDefault();const text=$('text').value.trim();if($('send').disabled)return;
+  if(!on&&!offByHand)start();
+  sending=true;$('text').value='';sync();err();
+  const m={id:failed?.text===text?failed.id:rid(),text,at:Date.now()};
+  try{await cast({k:'msg',from:me,m});failed=null;take(m)}
+  catch{failed=m;if(!$('text').value)$('text').value=text;err('보내지 못했어요. 잠시 후 다시 눌러 주세요.')}
+  sending=false;sync();
+};
+document.addEventListener('visibilitychange',()=>{
+  wake();if(document.visibilityState!=='visible')return;
+  for(const c of links)if(!c.connected)c.reconnect();
+  beat(true);check();
+});
+addEventListener('pagehide',()=>{if(key)cast({k:'on',from:me,bye:true}).catch(()=>{})});
+addEventListener('hashchange',()=>location.reload());
+
+/* 새 버전 확인: 소리를 안 켰고 쓰던 글이 없으면 바로, 아니면 버튼으로 */
+let ver;
+async function check(){
+  try{const r=await fetch(location.pathname,{cache:'no-store'});if(!r.ok)return;const t=await r.text();
+    if(ver===undefined)ver=t;else if(t!==ver){if(!on&&!$('text').value)location.reload();else $('new').hidden=false}}catch{}
+}
+$('new').onclick=()=>location.reload();
+check();setInterval(check,60000);
+
+(async()=>{
+  const room=location.hash.slice(1)||store.get('room')||'';
+  if(!/^[\w-]{20,}$/.test(room)){$('net').textContent='주소가 온전하지 않아요. 받은 링크를 # 뒤까지 그대로 열어 주세요.';return}
+  store.set('room',room);if(!location.hash)history.replaceState(null,'','#'+room);
+  const hash=async t=>new Uint8Array(await crypto.subtle.digest('SHA-256',enc.encode(t)));
+  key=await crypto.subtle.importKey('raw',await hash('key:'+room),'AES-GCM',false,['encrypt','decrypt']);
+  topic='ttsroom/'+[...await hash('topic:'+room)].slice(0,16).map(x=>x.toString(16).padStart(2,'0')).join('');
+  try{for(const m of JSON.parse(store.get('log-'+topic)||'[]').reverse())take(m,true)}catch{}
+  for(const url of RELAYS){
+    const c=mqtt.connect(url,{clientId:'tr'+rid().slice(0,18),keepalive:30,reconnectPeriod:3000,connectTimeout:10000,queueQoSZero:false,resubscribe:false});
+    links.push(c);
+    c.on('connect',()=>c.subscribe(topic,{qos:1},()=>{count();beat(true)}));
+    c.on('message',(_,b)=>hear(b));c.on('close',count);c.on('error',()=>{});
+  }
+  setTimeout(()=>{if(!live().length)err('중계 서버에 연결되지 않아요. 다른 와이파이나 데이터로 바꿔 보세요.')},15000);
+  setInterval(()=>{beat();count()},20000);
+})();
+}
+</script></body></html>
