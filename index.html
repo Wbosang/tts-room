@@ -6,8 +6,8 @@
 <meta name="viewport" content="width=device-width,initial-scale=1">
 <link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Black+Han+Sans&display=swap">
 <style>
-:root{color-scheme:light dark;--bg:light-dark(#fff,#1b0f0e);--ink:light-dark(#2a0f0c,#ffece8);--top:light-dark(#d92d20,#8f1a12);--line:light-dark(#f0d9d5,#46241f);--dim:light-dark(#7d5952,#c9a29b)}
-:root[data-theme=light]{color-scheme:light}:root[data-theme=dark]{color-scheme:dark}
+:root{color-scheme:light dark;--bg:#fff;--ink:#2a0f0c;--top:#d92d20;--line:#f0d9d5;--dim:#7d5952;--now:#d92d20}
+@media(prefers-color-scheme:dark){:root{--bg:#1b0f0e;--ink:#ffece8;--top:#8f1a12;--line:#46241f;--dim:#c9a29b;--now:#ff9a8c}}
 *{box-sizing:border-box;min-width:0}
 body{margin:0;background:var(--bg);color:var(--ink);font:17px/1.5 system-ui,"Apple SD Gothic Neo","Noto Sans KR",sans-serif}
 header{background:var(--top);color:#fff;padding:20px 16px 22px}
@@ -34,7 +34,7 @@ main>p{font-size:15px;color:var(--dim)}
 ul{list-style:none;margin:8px 0 0;padding:0}
 li button{display:flex;gap:14px;width:100%;text-align:left;background:none;color:inherit;padding:12px 0;border-radius:0;border-bottom:1px solid var(--line);font-weight:400}
 li span{flex:1;overflow-wrap:anywhere;white-space:pre-wrap}li time{color:var(--dim);font-size:14px;line-height:26px;flex:none}
-li.now span{color:light-dark(#d92d20,#ff9a8c);font-weight:700}
+li.now span{color:var(--now);font-weight:700}
 </style></head><body>
 <header>
 <h1>같이 듣는 방송</h1>
@@ -51,11 +51,20 @@ li.now span{color:light-dark(#d92d20,#ff9a8c);font-weight:700}
 <p id="help">소리가 안 들리면 무음 모드를 끄고 미디어 볼륨을 올려 보세요.</p>
 </header>
 <main><h2>최근 메시지</h2><p id="hint">누르면 이 기기에서만 다시 읽어요. 듣는 동안 화면을 켜 두세요.</p><ul id="log"></ul></main>
+<script>
+// 구형 사파리 보완. 오류가 나면 "연결하는 중"에 멈추지 않고 화면에 보여준다
+Object.hasOwn||(Object.hasOwn=(o,k)=>Object.prototype.hasOwnProperty.call(o,k));
+Array.prototype.at||Object.defineProperty(Array.prototype,'at',{value:function(i){return this[i<0?this.length+i:i]}});
+addEventListener('error',function(e){if(e.message)document.getElementById('err').textContent='오류: '+e.message});
+addEventListener('unhandledrejection',function(e){if(e.reason)document.getElementById('err').textContent='오류: '+(e.reason.message||e.reason)});
+</script>
 <script src="mqtt.min.js"></script>
 <script>
 {
 const $=i=>document.getElementById(i), synth=window.speechSynthesis, enc=new TextEncoder(), dec=new TextDecoder();
 const RELAYS=window.TEST_RELAYS||['wss://broker.emqx.io:8084/mqtt','wss://broker.hivemq.com:8884/mqtt','wss://test.mosquitto.org:8081/mqtt'];
+// 특수 포트가 막힌 와이파이용: 일반 웹 포트(443)만 쓰는 중계. 하루 전송 수 제한이 있어 접속 알림은 아낀다
+const WEB=window.TEST_WEB||'https://ntfy.sh/';
 const FRESH=180000, me=rid();
 let on=false, offByHand=false, sending=false, queue=[], busy=false, keep, lock, key, topic, failed;
 let msgs=[]; const seen=new Set(), peers=new Map(), links=[];
@@ -101,26 +110,38 @@ function power(v){
   on=v;$('power').setAttribute('aria-pressed',v);
   $('power').textContent=v?'소리 켜짐 (누르면 꺼져요)':'눌러서 이 기기 소리 켜기';
   if(v)wake();else{queue=[];synth?.cancel();lock?.release?.().catch(()=>{});lock=null}
-  beat();count();
+  beat(false,web.connected);count();
 }
 const start=()=>{power(true);queue.push({text:'소리가 켜졌어요'});run()};
 $('power').onclick=()=>{offByHand=on;if(on)power(false);else start()};
 
 /* 암호화와 중계 */
+const b64=b=>btoa(String.fromCharCode(...b)), unb64=t=>Uint8Array.from(atob(t),c=>c.charCodeAt(0));
+const web={connected:false,es:null,
+  reconnect(){
+    this.es?.close();this.connected=false;
+    const es=this.es=new EventSource(WEB+topic.replace('/','-')+'/sse?since='+(this.last||'12h'));
+    es.onopen=()=>{this.connected=true;count();beat(true,true)};
+    es.onerror=()=>{this.connected=false;count();if(es.readyState===2&&es===this.es){clearTimeout(this.t);this.t=setTimeout(()=>this.reconnect(),5000)}};
+    es.onmessage=e=>{try{const d=JSON.parse(e.data);if(d.event&&d.event!=='message')return;this.last=d.id;hear(unb64(d.message),true,Date.now()/1000-d.time>60)}catch{}};
+  },
+  async send(b){const c=new AbortController(),t=setTimeout(()=>c.abort(),8000);try{const x=await fetch(WEB+topic.replace('/','-'),{method:'POST',body:b64(b),signal:c.signal,keepalive:true});if(!x.ok)throw 0}finally{clearTimeout(t)}}
+};
 async function seal(o){
   const iv=crypto.getRandomValues(new Uint8Array(12)),c=new Uint8Array(await crypto.subtle.encrypt({name:'AES-GCM',iv},key,enc.encode(JSON.stringify(o))));
   const out=new Uint8Array(12+c.length);out.set(iv);out.set(c,12);return out;
 }
 const open_=async b=>JSON.parse(dec.decode(await crypto.subtle.decrypt({name:'AES-GCM',iv:b.slice(0,12)},key,b.slice(12))));
-const live=()=>links.filter(c=>c.connected);
-async function cast(o){
+const live=()=>links.filter(c=>c.connected), any=()=>live().length>0||web.connected;
+async function cast(o,viaWeb){
   const b=await seal(o);
-  return Promise.any([...live().map(c=>new Promise((ok,no)=>c.publish(topic,b,{qos:1},e=>e?no(e):ok()))),new Promise((_,no)=>setTimeout(no,8000))]);
+  return Promise.any([...(viaWeb?[web.send(b)]:[]),...live().map(c=>new Promise((ok,no)=>c.publish(topic,b,{qos:1},e=>e?no(e):ok()))),new Promise((_,no)=>setTimeout(no,8000))]);
 }
-const beat=(hi)=>{if(key&&live().length)cast({k:'on',from:me,on,hi:!!hi}).catch(()=>{})};
+let webBeat=0;
+const beat=(hi,viaWeb)=>{if(viaWeb)webBeat=Date.now();if(key&&(viaWeb||live().length))cast({k:'on',from:me,on,hi:!!hi},viaWeb).catch(()=>{})};
 function count(){
-  const now=Date.now();for(const[p,v]of peers)if(now-v.t>50000)peers.delete(p);
-  $('net').textContent=live().length?`${peers.size+1}대 접속, ${[...peers.values()].filter(x=>x.on).length+(on?1:0)}대 소리 켜짐`:'연결하는 중…';
+  const now=Date.now();for(const[p,v]of peers)if(now-v.t>(v.web?1200000:50000))peers.delete(p);
+  $('net').textContent=any()?`${peers.size+1}대 접속, ${[...peers.values()].filter(x=>x.on).length+(on?1:0)}대 소리 켜짐`:'연결하는 중…';
   sync();
 }
 function take(m,quiet){
@@ -131,19 +152,19 @@ function take(m,quiet){
   if(on&&!quiet&&Date.now()-m.at<FRESH){queue.push(m);run()}
 }
 let reply;
-async function hear(b){
+async function hear(b,viaWeb,old){
   let o;try{o=await open_(new Uint8Array(b))}catch{return}
   if(!o||o.from===me)return;
   if(o.k==='msg')take(o.m);
   if(o.k==='log'&&Array.isArray(o.list))for(const m of o.list.slice(0,20).reverse())take(m);
-  if(o.k==='on'){
-    if(o.bye)peers.delete(o.from);else peers.set(o.from,{t:Date.now(),on:o.on===true});count();
+  if(o.k==='on'&&!old){
+    if(o.bye)peers.delete(o.from);else peers.set(o.from,{t:Date.now(),on:o.on===true,web:!!viaWeb&&!(peers.get(o.from)?.web===false&&Date.now()-peers.get(o.from).t<50000)});count();
     if(o.hi){ // 새로 들어온(또는 다시 연결된) 기기에 최근 메시지를 알려준다
-      clearTimeout(reply);reply=setTimeout(()=>{beat();if(msgs.length)cast({k:'log',from:me,list:msgs.slice(0,20)}).catch(()=>{})},200+Math.random()*600);
+      clearTimeout(reply);reply=setTimeout(()=>{beat(false,viaWeb);if(msgs.length)cast({k:'log',from:me,list:msgs.slice(0,20)}).catch(()=>{})},200+Math.random()*600);
     }
   }
 }
-const sync=()=>$('send').disabled=!key||!live().length||sending||!$('text').value.trim();
+const sync=()=>$('send').disabled=!key||!any()||sending||!$('text').value.trim();
 $('text').oninput=sync;
 $('text').onkeydown=e=>{if(e.key==='Enter'&&!e.shiftKey&&!e.isComposing){e.preventDefault();if(!$('send').disabled)$('f').requestSubmit()}};
 $('f').onsubmit=async e=>{
@@ -151,16 +172,17 @@ $('f').onsubmit=async e=>{
   if(!on&&!offByHand)start();
   sending=true;$('text').value='';sync();err();
   const m={id:failed?.text===text?failed.id:rid(),text,at:Date.now()};
-  try{await cast({k:'msg',from:me,m});failed=null;take(m)}
+  try{await cast({k:'msg',from:me,m},true);failed=null;take(m)}
   catch{failed=m;if(!$('text').value)$('text').value=text;err('보내지 못했어요. 잠시 후 다시 눌러 주세요.')}
   sending=false;sync();
 };
 document.addEventListener('visibilitychange',()=>{
   wake();if(document.visibilityState!=='visible')return;
   for(const c of links)if(!c.connected)c.reconnect();
+  if(topic&&!web.connected)web.reconnect();
   beat(true);check();
 });
-addEventListener('pagehide',()=>{if(key)cast({k:'on',from:me,bye:true}).catch(()=>{})});
+addEventListener('pagehide',()=>{if(key)cast({k:'on',from:me,bye:true},true).catch(()=>{})});
 addEventListener('hashchange',()=>location.reload());
 
 /* 새 버전 확인: 소리를 안 켰고 쓰던 글이 없으면 바로, 아니면 버튼으로 */
@@ -180,14 +202,15 @@ check();setInterval(check,60000);
   key=await crypto.subtle.importKey('raw',await hash('key:'+room),'AES-GCM',false,['encrypt','decrypt']);
   topic='ttsroom/'+[...await hash('topic:'+room)].slice(0,16).map(x=>x.toString(16).padStart(2,'0')).join('');
   try{for(const m of JSON.parse(store.get('log-'+topic)||'[]').reverse())take(m,true)}catch{}
-  for(const url of RELAYS){
+  web.reconnect();
+  if(window.mqtt)for(const url of RELAYS){
     const c=mqtt.connect(url,{clientId:'tr'+rid().slice(0,18),keepalive:30,reconnectPeriod:3000,connectTimeout:10000,queueQoSZero:false,resubscribe:false});
     links.push(c);
     c.on('connect',()=>c.subscribe(topic,{qos:1},()=>{count();beat(true)}));
     c.on('message',(_,b)=>hear(b));c.on('close',count);c.on('error',()=>{});
   }
-  setTimeout(()=>{if(!live().length)err('중계 서버에 연결되지 않아요. 다른 와이파이나 데이터로 바꿔 보세요.')},15000);
-  setInterval(()=>{beat();count()},20000);
+  setTimeout(()=>{if(!any())err('중계 서버에 연결되지 않아요 (0/4). VPN이나 광고 차단을 끄거나 다른 와이파이로 바꿔 보세요.')},15000);
+  setInterval(()=>{const quiet=!live().length&&web.connected&&document.visibilityState==='visible'&&Date.now()-webBeat>540000;beat(false,quiet);count()},20000);
 })();
 }
 </script></body></html>
