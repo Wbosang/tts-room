@@ -25,11 +25,10 @@ textarea::placeholder{color:#8a6a64}
 .row{display:flex;gap:10px;margin-top:10px;align-items:center}
 .row label{display:flex;gap:8px;align-items:center;font-size:15px;flex:none}
 select{height:48px;padding:0 10px;background:#ffffff26;color:#fff;font-size:16px}option,optgroup{color:#2a0f0c;background:#fff}
-.opts{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:10px;margin-top:12px}.opts label{font-size:14px}.opts select{display:block;width:100%;margin-top:2px}
-#try,#skip{background:#ffffff26;color:#fff}#skip{width:100%;margin-top:12px}[hidden]{display:none!important}
+#who button{flex:1;background:#ffffff26;color:#fff}#who button[aria-pressed=true]{background:#fff;color:#a81b10}
+#skip{background:#ffffff26;color:#fff}#skip{width:100%;margin-top:12px}[hidden]{display:none!important}
 section{border-bottom:1px solid var(--line);padding-bottom:18px;margin-bottom:18px}#chips{display:flex;flex-wrap:wrap;gap:8px;margin-top:8px}
 #chips button{min-height:44px;padding:0 14px;font-size:15px;font-weight:500;background:var(--line);color:var(--ink)}
-@media(min-width:560px){.opts{grid-template-columns:2fr 1fr 1fr 1fr}}
 #send{flex:1;background:#2a0f0c;color:#fff;font-size:18px}button:disabled{opacity:.5;cursor:default}
 #help{font-size:15px;margin-top:12px}
 #err{font-size:15px;font-weight:700}#err:not(:empty){margin-top:10px}
@@ -46,17 +45,13 @@ li.now span{color:var(--now);font-weight:700}
 <button id="power" aria-pressed="false">눌러서 이 기기 소리 켜기</button>
 <form id="f">
 <textarea id="text" maxlength="500" aria-label="읽어줄 말" placeholder="읽어줄 말을 쓰세요"></textarea>
-<div class="opts">
-<label for="voice">보낼 목소리<select id="voice"></select></label>
-<label for="fx">효과<select id="fx"></select></label>
-<label for="rate">속도<select id="rate"><option value=".82">느리게</option><option value="1" selected>보통</option><option value="1.25">빠르게</option></select></label>
-<label for="pitch">톤<select id="pitch"><option value=".85">낮게</option><option value="1" selected>보통</option><option value="1.18">높게</option></select></label>
-</div>
-<div class="row"><button type="button" id="try">미리 듣기</button><button id="send" disabled>모두에게 읽어주기</button></div>
+<div class="row" id="who" role="group" aria-label="목소리"><button type="button" data-g="f">여자</button><button type="button" data-g="m">남자</button>
+<label for="rate">속도<select id="rate"><option value=".8">느리게</option><option value="1" selected>보통</option><option value="1.3">빠르게</option></select></label></div>
+<div class="row"><button id="send" disabled>모두에게 읽어주기</button></div>
 </form>
 <p id="err" role="alert"></p>
 <button id="skip" hidden>지금 읽는 것 넘기기</button>
-<p id="help">이름 있는 목소리는 외부 공개 서버가 음성을 만들어요. 비밀 이야기는 기기 목소리로 보내세요. 소리가 안 들리면 무음 모드를 끄고 미디어 볼륨을 올려 보세요.</p>
+<p id="help">소리가 안 들리면 무음 모드를 끄고 미디어 볼륨을 올려 보세요.</p>
 </header>
 <main>
 <section><h2>효과음 보내기</h2><div id="chips"></div></section><h2>최근 메시지</h2><p id="hint">누르면 이 기기에서만 다시 읽어요. 듣는 동안 화면을 켜 두세요.</p><ul id="log"></ul></main>
@@ -68,8 +63,7 @@ addEventListener('error',function(e){if(e.message)document.getElementById('err')
 addEventListener('unhandledrejection',function(e){if(e.reason)document.getElementById('err').textContent='오류: '+(e.reason.message||e.reason)});
 </script>
 <script src="mqtt.min.js?v=2"></script>
-<script src="script.js?v=6"></script>
-<script src="player.js?v=6"></script>
+<script src="player.js?v=7"></script>
 <script>
 // 구형 사파리의 블록 범위 버그를 피하려고 함수로 감싸고, 여러 곳에서 쓰는 상태는 var로 둔다
 (function(){
@@ -79,22 +73,33 @@ var RELAYS=window.TEST_RELAYS||['wss://broker.emqx.io:8084/mqtt','wss://broker.h
 // 특수 포트가 막힌 와이파이용: 일반 웹 포트(443)만 쓰는 중계. 하루 전송 수 제한이 있어 접속 알림은 아낀다
 var WEB=window.TEST_WEB||'https://ntfy.sh/';
 var FRESH=180000, me=rid();
-var on=false, offByHand=false, sending=false, queue=[], busy=false, keep, lock, key, topic, failed;
+var on=false, offByHand=false, queue=[], busy=false, keep, lock, key, topic, failed;
 var msgs=[], seen=new Set(), peers=new Map(), links=[];
 function rid(){return [...crypto.getRandomValues(new Uint8Array(12))].map(x=>x.toString(16).padStart(2,'0')).join('')}
 var store={get(k){try{return localStorage.getItem(k)}catch{return null}},set(k,v){try{localStorage.setItem(k,v)}catch{}}};
 var err=m=>$('err').textContent=m||'';
 
 /* 이 기기의 기본 목소리로 읽기 */
-var pick=()=>{const v=synth?.getVoices()||[];return v.find(x=>/^ko/i.test(x.lang)&&x.localService)||v.find(x=>/^ko/i.test(x.lang))};
-var plain=n=>n.replace(/\s*\(?(Korean|한국어|ko[-_]KR).*$/i,'')||n;
+// 기기마다 목소리 이름이 달라서 이름으로 남녀를 가린다. 앞에 있을수록 먼저 쓴다
+var NAMES={f:[/sunhi|선히/i,/yuna|유나/i,/sora|소라|suhyun|수현|jian|지안/i,/-ism|-kob/i,/heami|혜미|google/i,/flo|sandy|shelley|플로|샌디|셸리/i],
+  m:[/injoon|인준|hyunsu|현수/i,/minsu|민수/i,/-kod|-koc/i,/reed|리드/i,/eddy|에디/i,/rocko|로코/i,/grandpa|할아버지/i]};
+var found={},voicesSeen='';
+// g: 'f' 또는 'm' -> {v: 목소리, p: 음높이}. 남자 목소리가 없는 기기는 있는 목소리를 낮춰서 읽는다
+function pick(g){
+  const all=(synth?.getVoices()||[]).filter(x=>/^ko/i.test(x.lang)),sig=all.map(x=>x.voiceURI).join('|');
+  if(sig!==voicesSeen){voicesSeen=sig;found={}}
+  if(found[g])return found[g];
+  const by=k=>{for(const n of NAMES[k]){const v=all.find(x=>n.test(x.name+' '+x.voiceURI)&&x.localService)||all.find(x=>n.test(x.name+' '+x.voiceURI));if(v)return v}};
+  const own=by(g),other=by(g==='m'?'f':'m'),any=all.find(x=>x!==other)||other;
+  return found[g]=own?{v:own,p:1}:g==='m'?{v:any||null,p:.55}:{v:any||null,p:any&&any===other?1.5:1};
+}
 var langOf=t=>/[가-힣ㄱ-ㅎ]/.test(t)||!/[a-z]/i.test(t)?'ko-KR':'en-US';
 // 긴 문장은 일부 브라우저에서 중간에 끊기므로 나눠 읽는다
 var split=t=>t.match(/[^.!?。\n]{1,120}(?:[.!?。\n]+|(?=\s)|$)|\S{1,120}/g)||[t];
 function speak(t,st){return new Promise((ok,no)=>{
   if(!synth||!window.SpeechSynthesisUtterance)return no();
-  const u=keep=new SpeechSynthesisUtterance(t);u.lang=langOf(t);u.rate=st.r;u.pitch=st.p;
-  const v=match(st)||(u.lang==='ko-KR'&&pick());if(v){u.voice=v;u.lang=v.lang}
+  const u=keep=new SpeechSynthesisUtterance(t);u.lang=langOf(t);u.rate=st.r;
+  const k=pick(st.g);u.pitch=k.p;if(k.v){u.voice=k.v;u.lang=k.v.lang}
   let limit;const first=setTimeout(()=>{synth.cancel();no()},5000);
   const end=f=>()=>{clearTimeout(first);clearTimeout(limit);f()};
   u.onstart=()=>{clearTimeout(first);limit=setTimeout(()=>{synth.cancel();ok()},60000)};
@@ -103,87 +108,21 @@ function speak(t,st){return new Promise((ok,no)=>{
 })}
 
 /* 목소리 고르기: 보내는 사람이 고르고 메시지에 실어 보낸다 */
-var listed;
-function voices(){
-  const all=(synth?.getVoices()||[]).filter(v=>/^ko/i.test(v.lang)),sig=all.map(v=>v.voiceURI).join('|');
-  if(sig===listed)return;listed=sig;
-  const sel=$('voice'),group=(name,opts)=>{const g=document.createElement('optgroup');g.label=name;g.append(...opts);return g},by={};
-  for(const n in Script.VOICES){const v=Script.VOICES[n];(by[v.g]=by[v.g]||[]).push(new Option(n+' · '+v.d,'s:'+n))}
-  sel.replaceChildren(new Option('보낼 때마다 랜덤','s:?'),...Object.keys(by).map(g=>group(g,by[g])),group('기기 목소리 (효과 없음)',[new Option('기기 기본 목소리',''),...all.map(v=>new Option(plain(v.name),'d:'+v.voiceURI))]));
-  sel.value=store.get('voice2')??'s:하늘';if(sel.selectedIndex<0)sel.value='s:하늘';
-  fxOk();
-}
-// 기기 목소리는 브라우저가 소리를 내주지 않아 효과를 입힐 수 없다
-var fxOk=()=>$('fx').disabled=!$('voice').value.startsWith('s:');
-var style=()=>{
-  let x=$('voice').value,o=$('voice').selectedOptions[0],s='';
-  if(x==='s:?'){const n=Object.keys(Script.VOICES);s=n[Math.random()*n.length|0]}else if(x.startsWith('s:'))s=x.slice(2);
-  return{s,u:x.startsWith('d:')?x.slice(2):'',n:x.startsWith('d:')?o.textContent:'',fx:$('fx').value,r:+$('rate').value,p:+$('pitch').value};
-};
-var own=(o,k)=>Object.prototype.hasOwnProperty.call(o,k);
+var gender=store.get('g')==='m'?'m':'f';
+var style=()=>({g:gender,r:+$('rate').value});
 // 받은 값은 믿지 않고 범위를 맞춘다
-var tidy=v=>{const num=(x,a,b)=>Number.isFinite(x)?Math.min(b,Math.max(a,x)):1;return{s:typeof v?.s==='string'&&own(Script.VOICES,v.s)?v.s:'',fx:Script.EFFECTS.includes(v?.fx)?v.fx:'',u:String(v?.u||'').slice(0,200),n:String(v?.n||'').slice(0,80),r:num(v?.r,.5,2),p:num(v?.p,0,2)}};
-// 같은 목소리가 이 기기에 없으면 이름으로 찾고, 그래도 없으면 기본 목소리로 읽는다
-var match=v=>{if(!v.u)return;const all=synth?.getVoices()||[];return all.find(x=>x.voiceURI===v.u)||all.find(x=>/^ko/i.test(x.lang)&&plain(x.name)===v.n)};
-$('fx').append(new Option('없음',''),...Script.EFFECTS.map(e=>new Option(e,e)));
-['fx','rate','pitch'].forEach(i=>{const v=store.get(i);if(v&&[...$(i).options].some(o=>o.value===v))$(i).value=v});
-['voice','fx','rate','pitch'].forEach(i=>$(i).onchange=()=>{store.set(i==='voice'?'voice2':i,$(i).value);fxOk();demo('')});
-// text가 비면 미리 만들어 둔 견본을 쓴다
-function demo(text){
-  if(!on)power(true);else Player.unlock();
+var tidy=v=>({g:v?.g==='m'?'m':'f',r:Number.isFinite(v?.r)?Math.min(2,Math.max(.5,v.r)):1});
+var who=[...$('who').querySelectorAll('button')],paint=()=>who.forEach(b=>b.setAttribute('aria-pressed',b.dataset.g===gender));
+who.forEach(b=>b.onclick=()=>{gender=b.dataset.g;store.set('g',gender);paint();demo()});paint();
+{const v=store.get('rate');if(v&&[...$('rate').options].some(o=>o.value===v))$('rate').value=v}
+$('rate').onchange=()=>{store.set('rate',$('rate').value);demo()};
+var playingDemo=false;
+function demo(){
+  if(!on)power(true);
   if(busy&&playingDemo)hush();queue=queue.filter(m=>!m.demo);
-  const m={id:'demo-'+rid(),text:text||SAMPLE,v:style(),by:me,demo:true};
-  if(m.v.s){if(text)make(m,true);else fetch('samples/'+Script.VOICES[m.v.s].m+'.mp3').then(r=>r.arrayBuffer()).then(b=>put(m.id,0,new Uint8Array(b)),()=>put(m.id,0,null))}
-  queue.push(m);run();
+  queue.push({id:'demo',text:(gender==='m'?'남자':'여자')+' 목소리예요',v:style(),demo:true});run();
 }
-var SAMPLE='안녕하세요, 이 목소리로 읽어 드릴게요.', playingDemo=false;
-$('try').onclick=()=>demo($('text').value.trim());
 
-/* 음성 만들기: 보내는 기기가 공개 서버에 맡기고, 완성된 음성 주소를 모두에게 알린다 */
-var SERVERS=window.TEST_SERVERS||['https://arjunbroepic-supertonic-3-cpu.hf.space','https://sam749-supertonic3-custom-styles.hf.space'];
-var audio=new Map(), made=new Map();
-var needWeb=()=>!live().length||[...peers.values()].some(v=>v.web);
-function box(id){let a=audio.get(id);if(!a){a={parts:[],wait:[]};audio.set(id,a);if(audio.size>40)audio.delete(audio.keys().next().value)}return a}
-function put(id,i,b){const a=box(id);if(!a.parts[i]){a.parts[i]=b;a.wait.splice(0).forEach(f=>f())}}
-// i번째 문장의 음성을 기다린다. 못 받으면 null
-async function got(id,i){
-  const a=box(id),until=Date.now()+45000;
-  while(a.parts[i]===undefined&&!cut&&on){const left=until-Date.now();if(left<=0)return null;await new Promise(ok=>{const t=setTimeout(ok,Math.min(left,500));a.wait.push(()=>{clearTimeout(t);ok()})})}
-  return a.parts[i]||null;
-}
-async function limited(ms,f){const c=new AbortController(),t=setTimeout(()=>c.abort(),ms);try{return await f(c.signal)}finally{clearTimeout(t)}}
-var ask=(host,text,voice,lang)=>limited(30000,async signal=>{
-  const base=host+'/gradio_api/call/generate_speech';
-  const a=await fetch(base,{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({data:[text,voice,lang]}),signal});if(!a.ok)throw 0;
-  const t=await(await fetch(base+'/'+encodeURIComponent((await a.json()).event_id),{signal})).text(),hit=/event: complete\s+data: (.*)/.exec(t);if(!hit)throw 0;
-  const u=JSON.parse(hit[1])[0].url;if(!allowed(u))throw 0;return u;
-});
-var allowed=u=>typeof u==='string'&&SERVERS.some(h=>u.startsWith(h+'/'));
-var load=u=>limited(20000,async signal=>{const r=await fetch(u,{signal});if(!r.ok)throw 0;const b=await r.arrayBuffer();if(b.byteLength>8e6)throw 0;return new Uint8Array(b)});
-// 한 서버가 느리거나 실패하면 다른 서버에도 맡겨 먼저 오는 쪽을 쓴다
-function voiceUrl(text,voice,k){
-  const n=Script.normalize(text),id=voice+n.text;if(made.has(id))return made.get(id);
-  const [x,y]=k%2?[SERVERS[1],SERVERS[0]]:SERVERS,lang=n.lang==='en'?'English':'Korean';
-  const p=new Promise((ok,no)=>{let left=2,second;const bad=()=>{if(!--left)no();else second()};
-    const t=setTimeout(()=>second(),9000);second=()=>{clearTimeout(t);second=()=>{};ask(y,n.text,voice,lang).then(ok,bad)};
-    ask(x,n.text,voice,lang).then(u=>{clearTimeout(t);second=()=>{};ok(u)},bad)});
-  made.set(id,p);p.catch(()=>made.delete(id));if(made.size>60)made.delete(made.keys().next().value);return p;
-}
-async function make(m,onlyMe){
-  const voice=Script.VOICES[m.v.s].m,parts=Script.sentences(m.text);let next=0;
-  // 서버에 부담을 주지 않게 한 번에 두 문장까지만 맡긴다
-  await Promise.all([0,1].map(async()=>{while(next<parts.length){const i=next++;let u='';
-    try{u=await voiceUrl(parts[i],voice,i)}catch{}
-    if(!onlyMe)cast({k:'aud',from:me,id:m.id,i,u},needWeb()).catch(()=>{});
-    await fill(m.id,i,u)}}));
-}
-var fill=async(id,i,u)=>{let b=null;if(allowed(u))try{b=await load(u)}catch{try{b=await load(u)}catch{}}put(id,i,b)};
-
-async function readPart(text,m,i){
-  const v=m.v||{s:'',u:'',n:'',r:1,p:1},t=Script.tune(v);
-  if(v.s&&m.by){const b=await got(m.id,i);if(cut||!on)return;if(b)try{return await Player.play(b,t)}catch{}if(cut||!on)return;if(!m.demo)err('음성 서버가 바빠서 기기 목소리로 읽었어요.')}
-  for(const x of split(text)){if(!on||cut)return;if(x.trim())await speak(x,{u:v.u,n:v.n,r:t.tempo,p:t.rate})}
-}
 var cut=false;
 async function run(){
   if(busy)return;busy=true;
@@ -191,26 +130,21 @@ async function run(){
     const m=queue.shift();cut=false;playingDemo=!!m.demo;mark(m.id);$('skip').hidden=playingDemo;err();
     try{
       if(m.snd)await Player.sound(m.snd);
-      else{const parts=m.v?Script.sentences(m.text):[m.text];for(let i=0;i<parts.length&&on&&!cut;i++)await readPart(parts[i],m,i)}
+      else for(const x of split(m.text)){if(!on||cut)break;if(x.trim())await speak(x,m.v)}
     }
     catch{if(on&&!cut)err('이 기기에서 소리를 내지 못했어요. 카카오톡 같은 앱 안이라면 크롬이나 사파리로 열어 보세요.')}
   }
   mark();$('skip').hidden=true;busy=playingDemo=false;
 }
-function hush(){cut=true;synth?.cancel();Player.stop();audio.forEach(a=>a.wait.splice(0).forEach(f=>f()))}
+function hush(){cut=true;synth?.cancel();Player.stop()}
 $('skip').onclick=hush;
 function mark(id){for(const li of $('log').children)li.classList.toggle('now',!!id&&li.dataset.id===id)}
 function draw(){
   $('log').replaceChildren(...msgs.slice(0,30).map(m=>{
     const li=document.createElement('li'),b=document.createElement('button'),s=document.createElement('span'),t=document.createElement('time');
     s.textContent=m.snd?'효과음: '+m.snd:m.text;t.textContent=new Date(m.at).toLocaleTimeString('ko-KR',{hour:'numeric',minute:'2-digit'});
-    b.append(s,t);b.onclick=()=>{if(!on)power(true);else Player.unlock();replay(m)};
+    b.append(s,t);b.onclick=()=>{if(!on)power(true);else Player.unlock();queue.push(m);run()};
     li.dataset.id=m.id;li.append(b);return li}));
-}
-// 다시 듣기: 받아 둔 음성이 없으면 이 기기에서 새로 만들거나 기기 목소리로 읽는다
-function replay(m){
-  const x=Object.assign({},m);if(m.v.s&&!(audio.get(m.id)?.parts||[]).some(Boolean)){x.id='again-'+m.id;x.by=me;if(!audio.has(x.id))make(x,true)}
-  queue.push(x);run();
 }
 async function wake(){try{if(on&&document.visibilityState==='visible')lock=await navigator.wakeLock.request('screen')}catch{}}
 function power(v){
@@ -219,7 +153,7 @@ function power(v){
   if(v){Player.unlock();wake()}else{queue=[];hush();lock?.release?.().catch(()=>{});lock=null}
   beat(false,web.connected);count();
 }
-var start=()=>{power(true);queue.push({text:'소리가 켜졌어요'});run()};
+var start=()=>{power(true);queue.push({text:'소리가 켜졌어요',v:style()});run()};
 $('power').onclick=()=>{offByHand=on;if(on)power(false);else start()};
 
 /* 암호화와 중계 */
@@ -256,9 +190,9 @@ function count(){
 }
 function take(m,quiet){
   if(!m||typeof m.id!=='string'||typeof m.text!=='string'||!Number.isFinite(m.at)||seen.has(m.id))return;
-  seen.add(m.id);m={id:m.id,text:m.text.slice(0,500),at:m.at,snd:Script.SOUNDS.includes(m.snd)?m.snd:'',v:tidy(m.v),by:typeof m.by==='string'?m.by.slice(0,40):''};
+  seen.add(m.id);m={id:m.id,text:m.text.slice(0,500),at:m.at,snd:Player.names.includes(m.snd)?m.snd:'',v:tidy(m.v)};
   msgs.push(m);msgs.sort((a,b)=>b.at-a.at);msgs=msgs.slice(0,30);draw();
-  store.set('log-'+topic,JSON.stringify(msgs.map(x=>Object.assign({},x,{by:''}))));
+  store.set('log-'+topic,JSON.stringify(msgs));
   if(on&&!quiet&&Date.now()-m.at<FRESH){queue.push(m);run()}
 }
 var reply;
@@ -266,7 +200,6 @@ async function hear(b,viaWeb,old){
   let o;try{o=await open_(new Uint8Array(b))}catch{return}
   if(!o||o.from===me)return;
   if(o.k==='msg')take(o.m);
-  if(o.k==='aud'&&!old&&typeof o.id==='string'&&Number.isInteger(o.i)&&o.i>=0&&o.i<24)fill(o.id,o.i,o.u);
   if(o.k==='on'&&!old){
     if(o.bye)peers.delete(o.from);
     else{const was=peers.get(o.from),near=!!was&&!was.web&&Date.now()-was.t<50000;peers.set(o.from,{t:Date.now(),on:o.on===true,web:!!viaWeb&&!near})}
@@ -276,17 +209,17 @@ async function hear(b,viaWeb,old){
     }
   }
 }
-var sync=()=>$('send').disabled=!key||!any()||sending||!$('text').value.trim();
+var sync=()=>$('send').disabled=!key||!any()||!$('text').value.trim();
 $('text').oninput=sync;
 $('text').onkeydown=e=>{if(e.key==='Enter'&&!e.shiftKey&&!e.isComposing){e.preventDefault();if(!$('send').disabled)$('f').requestSubmit()}};
 $('f').onsubmit=async e=>{
   e.preventDefault();const text=$('text').value.trim();if($('send').disabled)return;
-  if(!on&&!offByHand)start();
-  sending=true;$('text').value='';sync();err();
-  const m={id:failed?.text===text?failed.id:rid(),text,at:Date.now(),v:style(),by:me};
-  try{await cast({k:'msg',from:me,m},true);failed=null;take(m);if(m.v.s)make(m)}
-  catch{failed=m;if(!$('text').value)$('text').value=text;err('보내지 못했어요. 잠시 후 다시 눌러 주세요.')}
-  sending=false;sync();
+  if(!on&&!offByHand)power(true);
+  const m={id:failed?.text===text?failed.id:rid(),text,at:Date.now(),v:style()};
+  $('text').value='';failed=null;err();sync();
+  // 응답을 기다리지 않고 보내면서 바로 읽는다
+  const sent=cast({k:'msg',from:me,m},true);take(m);
+  try{await sent}catch{failed=m;if(!$('text').value)$('text').value=text;err('다른 기기에 보내지 못했어요. 다시 눌러 주세요.');sync()}
 };
 document.addEventListener('visibilitychange',()=>{
   wake();if(document.visibilityState!=='visible')return;
@@ -298,12 +231,11 @@ addEventListener('pagehide',()=>{if(key)cast({k:'on',from:me,bye:true},true).cat
 addEventListener('hashchange',()=>location.reload());
 
 /* 효과음 버튼 */
-$('chips').append(...Script.SOUNDS.map(n=>{const b=document.createElement('button');b.type='button';b.textContent=n;b.onclick=async()=>{
+$('chips').append(...Player.names.map(n=>{const b=document.createElement('button');b.type='button';b.textContent=n;b.onclick=async()=>{
   if(!key||!any())return;if(!on&&!offByHand)power(true);else if(on)Player.unlock();
-  const m={id:rid(),text:n,snd:n,at:Date.now()};b.disabled=true;
-  try{await cast({k:'msg',from:me,m},true);take(m);err()}catch{err('보내지 못했어요. 잠시 후 다시 눌러 주세요.')}b.disabled=false};return b}));
-voices();if(synth)synth.onvoiceschanged=voices;
-[500,1500,4000].forEach(t=>setTimeout(voices,t));
+  const m={id:rid(),text:n,snd:n,at:Date.now()};err();
+  const sent=cast({k:'msg',from:me,m},true);take(m);try{await sent}catch{err('다른 기기에 보내지 못했어요. 다시 눌러 주세요.')}};return b}));
+synth?.getVoices(); // 목소리 목록을 미리 불러 둔다
 /* 새 버전 확인: 소리를 안 켰고 쓰던 글이 없으면 조용히 새로고침 */
 var ver;
 async function check(){
