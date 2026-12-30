@@ -24,8 +24,14 @@ textarea{display:block;width:100%;height:112px;padding:14px;resize:vertical;back
 textarea::placeholder{color:#8a6a64}
 .row{display:flex;gap:10px;margin-top:10px;align-items:center}
 .row label{display:flex;gap:8px;align-items:center;font-size:15px;flex:none}
-select{height:48px;padding:0 10px;background:#ffffff26;color:#fff;font-size:16px}option{color:#2a0f0c;background:#fff}
-.opts{flex-wrap:wrap}.row .wide{flex:1 0 100%}.wide select{flex:1;width:100%}
+select{height:48px;padding:0 10px;background:#ffffff26;color:#fff;font-size:16px}option,optgroup{color:#2a0f0c;background:#fff}
+.opts{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:10px;margin-top:12px}.opts label{font-size:14px}.opts select{display:block;width:100%;margin-top:2px}
+#try,#skip{background:#ffffff26;color:#fff}#skip{width:100%;margin-top:12px}[hidden]{display:none!important}
+#pro,#tags{border-bottom:1px solid var(--line);padding-bottom:18px;margin-bottom:18px}#pro p,#tags p{font-size:15px;color:var(--dim)}
+#proOn{background:var(--top);color:#fff;width:100%;margin-top:10px}progress{width:100%;height:14px;margin-top:12px;accent-color:var(--top)}
+summary{cursor:pointer;font-weight:700;padding:10px 0;min-height:44px}#chips h3{font-size:14px;margin:12px 0 6px}#chips div{display:flex;flex-wrap:wrap;gap:8px}
+#chips button{min-height:44px;padding:0 14px;font-size:15px;font-weight:500;background:var(--line);color:var(--ink)}
+@media(min-width:560px){.opts{grid-template-columns:2fr 1fr 1fr 1fr}}
 #send{flex:1;background:#2a0f0c;color:#fff;font-size:18px}button:disabled{opacity:.5;cursor:default}
 #help{font-size:15px;margin-top:12px}
 #err{font-size:15px;font-weight:700}#err:not(:empty){margin-top:10px}
@@ -42,15 +48,23 @@ li.now span{color:var(--now);font-weight:700}
 <button id="power" aria-pressed="false">눌러서 이 기기 소리 켜기</button>
 <form id="f">
 <textarea id="text" maxlength="500" aria-label="읽어줄 말" placeholder="읽어줄 말을 쓰세요"></textarea>
-<div class="row opts"><label class="wide" for="voice">보낼 목소리<select id="voice"><option value="">기본</option></select></label>
-<label for="rate">속도<select id="rate"><option value=".8">느리게</option><option value="1" selected>보통</option><option value="1.3">빠르게</option></select></label>
-<label for="pitch">톤<select id="pitch"><option value=".6">낮게</option><option value="1" selected>보통</option><option value="1.5">높게</option></select></label></div>
-<div class="row"><button id="send" disabled>모두에게 읽어주기</button></div>
+<div class="opts">
+<label for="voice">보낼 목소리<select id="voice"></select></label>
+<label for="fx">효과<select id="fx"></select></label>
+<label for="rate">속도<select id="rate"><option value=".82">느리게</option><option value="1" selected>보통</option><option value="1.25">빠르게</option></select></label>
+<label for="pitch">톤<select id="pitch"><option value=".85">낮게</option><option value="1" selected>보통</option><option value="1.18">높게</option></select></label>
+</div>
+<div class="row"><button type="button" id="try">미리 듣기</button><button id="send" disabled>모두에게 읽어주기</button></div>
 </form>
 <p id="err" role="alert"></p>
+<button id="skip" hidden>지금 읽는 것 넘기기</button>
 <p id="help">소리가 안 들리면 무음 모드를 끄고 미디어 볼륨을 올려 보세요.</p>
 </header>
-<main><h2>최근 메시지</h2><p id="hint">누르면 이 기기에서만 다시 읽어요. 듣는 동안 화면을 켜 두세요.</p><ul id="log"></ul></main>
+<main>
+<section id="pro"><h2>고급 목소리</h2><p id="proText">20가지 목소리와 캐릭터를 쓸 수 있어요. 처음 한 번 약 160MB를 받으니 와이파이에서 켜세요. 둘 중 성능 좋은 기기 한 대만 켜도 모두에게 들려요.</p>
+<button id="proOn">이 기기에서 고급 목소리 켜기</button><progress id="bar" max="1" value="0" hidden></progress></section>
+<details id="tags"><summary>한 문장에 목소리·효과음 섞기</summary>
+<p>누르면 쓰던 자리에 들어가요. 예: [하늘] 안녕! [괴물] 크하하 (박수)</p><div id="chips"></div></details><h2>최근 메시지</h2><p id="hint">누르면 이 기기에서만 다시 읽어요. 듣는 동안 화면을 켜 두세요.</p><ul id="log"></ul></main>
 <script>
 // 구형 사파리 보완. 오류가 나면 "연결하는 중"에 멈추지 않고 화면에 보여준다
 Object.hasOwn||(Object.hasOwn=(o,k)=>Object.prototype.hasOwnProperty.call(o,k));
@@ -59,6 +73,8 @@ addEventListener('error',function(e){if(e.message)document.getElementById('err')
 addEventListener('unhandledrejection',function(e){if(e.reason)document.getElementById('err').textContent='오류: '+(e.reason.message||e.reason)});
 </script>
 <script src="mqtt.min.js?v=2"></script>
+<script src="script.js?v=5"></script>
+<script src="player.js?v=5"></script>
 <script>
 // 구형 사파리의 블록 범위 버그를 피하려고 함수로 감싸고, 여러 곳에서 쓰는 상태는 var로 둔다
 (function(){
@@ -74,26 +90,9 @@ function rid(){return [...crypto.getRandomValues(new Uint8Array(12))].map(x=>x.t
 var store={get(k){try{return localStorage.getItem(k)}catch{return null}},set(k,v){try{localStorage.setItem(k,v)}catch{}}};
 var err=m=>$('err').textContent=m||'';
 
-/* 읽기 */
+/* 이 기기의 기본 목소리로 읽기 */
 var pick=()=>{const v=synth?.getVoices()||[];return v.find(x=>/^ko/i.test(x.lang)&&x.localService)||v.find(x=>/^ko/i.test(x.lang))};
-// 목소리, 속도, 톤은 보내는 사람이 고르고 메시지에 실어 보낸다. 고른 값은 기기에 기억한다
-var listed='', plain=n=>n.replace(/\s*\(?(Korean|한국어|ko[-_]KR).*$/i,'')||n;
-function voices(){
-  const all=(synth?.getVoices()||[]).filter(v=>/^ko/i.test(v.lang)),sig=all.map(v=>v.voiceURI).join('|');
-  if(sig===listed)return;listed=sig;
-  const saved=store.get('voice')||'';
-  $('voice').replaceChildren(new Option('기본',''),...all.map(v=>new Option(plain(v.name),v.voiceURI)));
-  $('voice').value=all.some(v=>v.voiceURI===saved)?saved:'';
-}
-var style=()=>{const o=$('voice').selectedOptions[0];return{u:$('voice').value,n:$('voice').value?o.textContent:'',r:+$('rate').value,p:+$('pitch').value}};
-// 받은 값은 믿지 않고 범위를 맞춘다
-var tidy=v=>{const num=(x,a,b)=>Number.isFinite(x)?Math.min(b,Math.max(a,x)):1;return{u:String(v?.u||'').slice(0,200),n:String(v?.n||'').slice(0,80),r:num(v?.r,.5,2),p:num(v?.p,0,2)}};
-// 같은 목소리가 이 기기에 없으면 이름으로 찾고, 그래도 없으면 기본 목소리로 읽는다
-var match=v=>{if(!v.u)return;const all=synth?.getVoices()||[];return all.find(x=>x.voiceURI===v.u)||all.find(x=>/^ko/i.test(x.lang)&&plain(x.name)===v.n)};
-voices();if(synth)synth.onvoiceschanged=voices;
-[500,1500,4000].forEach(t=>setTimeout(voices,t));
-['rate','pitch'].forEach(i=>{const v=store.get(i);if(v&&[...$(i).options].some(o=>o.value===v))$(i).value=v});
-['voice','rate','pitch'].forEach(i=>$(i).onchange=()=>{store.set(i,$(i).value);if(!on)power(true);queue=queue.filter(m=>!m.demo);queue.push({text:'이 목소리로 읽어요',demo:true});run()});
+var plain=n=>n.replace(/\s*\(?(Korean|한국어|ko[-_]KR).*$/i,'')||n;
 var langOf=t=>/[가-힣ㄱ-ㅎ]/.test(t)||!/[a-z]/i.test(t)?'ko-KR':'en-US';
 // 긴 문장은 일부 브라우저에서 중간에 끊기므로 나눠 읽는다
 var split=t=>t.match(/[^.!?。\n]{1,120}(?:[.!?。\n]+|(?=\s)|$)|\S{1,120}/g)||[t];
@@ -107,29 +106,121 @@ function speak(t,st){return new Promise((ok,no)=>{
   u.onend=end(ok);u.onerror=end(no);
   synth.resume();synth.speak(u);
 })}
+
+/* 목소리 고르기: 보내는 사람이 고르고 메시지에 실어 보낸다 */
+var listed='';
+function voices(){
+  const all=(synth?.getVoices()||[]).filter(v=>/^ko/i.test(v.lang)),can=!!maker(),sig=can+all.map(v=>v.voiceURI).join('|');
+  if(sig===listed)return;listed=sig;
+  const saved=store.get('voice')||(can?'s:하늘':''),sel=$('voice'),group=(name,opts,off)=>{const g=document.createElement('optgroup');g.label=name;g.append(...opts);g.disabled=!!off;return g};
+  const by={};for(const n in Script.VOICES){const v=Script.VOICES[n];(by[v.g]=by[v.g]||[]).push(new Option(n+' · '+v.d,'s:'+n))}
+  const pro=Object.keys(by).map(g=>group(can?g:g+' (고급 목소리를 켜면 쓸 수 있어요)',by[g],!can));
+  const base=[new Option('기기 기본 목소리',''),...all.map(v=>new Option(plain(v.name),'d:'+v.voiceURI))];
+  if(can)pro.unshift(group('무작위',[new Option('보낼 때마다 랜덤','s:?')]));
+  sel.replaceChildren(...(can?[...pro,group('기기 목소리',base)]:[group('기기 목소리',base),...pro]));
+  sel.value=saved;if(sel.selectedIndex<0||sel.selectedOptions[0].parentNode.disabled)sel.value='';
+}
+var style=()=>{
+  let x=$('voice').value,o=$('voice').selectedOptions[0],s='';
+  if(x==='s:?'){const n=Object.keys(Script.VOICES);s=n[Math.random()*n.length|0]}else if(x.startsWith('s:'))s=x.slice(2);
+  return{s,u:x.startsWith('d:')?x.slice(2):'',n:x.startsWith('d:')?o.textContent:'',fx:$('fx').value,r:+$('rate').value,p:+$('pitch').value};
+};
+var own=(o,k)=>Object.prototype.hasOwnProperty.call(o,k);
+// 받은 값은 믿지 않고 범위를 맞춘다
+var tidy=v=>{const num=(x,a,b)=>Number.isFinite(x)?Math.min(b,Math.max(a,x)):1;return{s:typeof v?.s==='string'&&own(Script.VOICES,v.s)?v.s:'',fx:Script.EFFECTS.includes(v?.fx)?v.fx:'',u:String(v?.u||'').slice(0,200),n:String(v?.n||'').slice(0,80),r:num(v?.r,.5,2),p:num(v?.p,0,2)}};
+// 같은 목소리가 이 기기에 없으면 이름으로 찾고, 그래도 없으면 기본 목소리로 읽는다
+var match=v=>{if(!v.u)return;const all=synth?.getVoices()||[];return all.find(x=>x.voiceURI===v.u)||all.find(x=>/^ko/i.test(x.lang)&&plain(x.name)===v.n)};
+$('fx').append(new Option('없음',''),...Script.EFFECTS.map(e=>new Option(e,e)));
+['fx','rate','pitch'].forEach(i=>{const v=store.get(i);if(v&&[...$(i).options].some(o=>o.value===v))$(i).value=v});
+['voice','fx','rate','pitch'].forEach(i=>$(i).onchange=()=>{store.set(i,$(i).value);demo('이 목소리로 읽어요.')});
+function demo(text){
+  if(!on)power(true);else Player.unlock();
+  queue=queue.filter(m=>!m.demo);const v=style();
+  const m={id:'demo-'+rid(),text,v,by:engine==='ready'?me:'',demo:true};
+  if(v.s&&engine!=='ready'){const w=maker();if(w){m.by=w;cast({k:'ask',from:me,to:w,m},needWeb()).catch(()=>{})}}
+  if(m.by===me)make(m,true);
+  queue.push(m);run();
+}
+$('try').onclick=()=>demo($('text').value.trim()||'안녕하세요! 이 목소리로 읽어 드릴게요.');
+
+/* 고급 목소리: 켠 기기가 음성을 만들고, 나머지 기기는 그 음성을 받아서 튼다 */
+var engine='off', worker, jobs=new Map(), audio=new Map(), VER=5;
+var maker=()=>engine==='ready'?me:[...peers].filter(([,v])=>v.eng).map(([p])=>p).sort()[0]||'';
+var needWeb=()=>!live().length||[...peers.values()].some(v=>v.web);
+function box(id){let a=audio.get(id);if(!a){a={parts:[],wait:[]};audio.set(id,a);if(audio.size>40)audio.delete(audio.keys().next().value)}return a}
+function put(id,i,b){const a=box(id);if(a.parts[i]===undefined){a.parts[i]=b;a.wait.splice(0).forEach(f=>f())}}
+// i번째 문장의 음성을 기다린다. 못 받으면 null
+async function got(id,i){
+  const a=box(id),until=Date.now()+30000;
+  while(a.parts[i]===undefined&&!cut&&on){const left=until-Date.now();if(left<=0)return null;await new Promise(ok=>{const t=setTimeout(ok,Math.min(left,500));a.wait.push(()=>{clearTimeout(t);ok()})})}
+  return a.parts[i]||null;
+}
+function synthPart(part,demo){return new Promise((ok,no)=>{const job=rid();jobs.set(job,{ok,no});worker.postMessage({k:'make',job,part,demo})})}
+async function make(m,onlyMe){
+  const parts=Script.parse(m.text,m.v);
+  for(let i=0;i<parts.length;i++){
+    if(!parts[i].text||!parts[i].s)continue;
+    let b=null;try{b=await synthPart(parts[i],/^demo-/.test(m.id))}catch{}
+    put(m.id,i,b);if(!onlyMe)castAudio(m.id,i,b).catch(()=>{});
+  }
+}
+function engineOn(){
+  if(engine!=='off')return;engine='loading';store.set('eng','1');store.set('engTry','1');
+  $('proOn').hidden=true;$('bar').hidden=false;$('proText').textContent='목소리를 준비하고 있어요. 처음에는 몇 분 걸릴 수 있어요. 화면을 켜 두세요.';
+  const fail=e=>{engine='off';store.set('engTry','');store.set('eng','');worker?.terminate();worker=null;jobs.forEach(j=>j.no());jobs.clear();$('bar').hidden=true;$('proOn').hidden=false;$('proOn').textContent='다시 켜기';
+    $('proText').textContent='이 기기에서는 켜지 못했어요. 다른 기기에서 켜면 이 기기에서도 들을 수 있어요. ('+e+')';voices();beat(false,web.connected)};
+  try{worker=new Worker('worker.js?v='+VER)}catch(e){return fail(e.message)}
+  worker.onerror=e=>fail(e.message||'워커 오류');
+  worker.onmessage=({data:d})=>{
+    if(d.k==='load')$('bar').value=d.p;
+    if(d.k==='dead')fail(d.e);
+    if(d.k==='made'){const j=jobs.get(d.job);jobs.delete(d.job);window.__made?.(d);d.b?j?.ok(d.b):j?.no(d.e)}
+    if(d.k==='ready'){engine='ready';store.set('engTry','');$('bar').hidden=true;$('proText').textContent='켜졌어요. 이 기기가 음성을 만들어 다른 기기에도 보내 줘요.';voices();beat(false,web.connected)}
+  };
+  worker.postMessage({k:'init',v:VER,conf:window.TEST_CONF});
+}
+$('proOn').onclick=()=>{Player.unlock();engineOn()};
+
+async function readPart(p,m,i){
+  if(p.sound)return Player.sound(p.sound);
+  if(p.s){
+    if(m.by){const b=await got(m.id,i);if(cut||!on)return;if(b){try{const t=Script.tune(p);return await Player.play(b,t)}catch{}}}
+    if(cut||!on)return;
+  }
+  const t=p.s?Script.tune(p):null;
+  for(const x of split(p.text)){if(!on||cut)return;if(x.trim())await speak(x,{u:m.v?.u||'',n:m.v?.n||'',r:p.r,p:t?t.rate:p.p})}
+}
+var cut=false;
 async function run(){
   if(busy)return;busy=true;
   while(queue.length){
-    const m=queue.shift();mark(m.id);
-    const st=m.v||style();
-    try{for(const p of split(m.text)){if(!on)break;if(p.trim())await speak(p,st)}if(on)err()}
-    catch{if(on)err('이 기기에서 소리를 내지 못했어요. 카카오톡 같은 앱 안이라면 크롬이나 사파리로 열어 보세요.')}
+    const m=queue.shift();cut=false;mark(m.id);$('skip').hidden=!!m.demo;
+    try{const v=m.v||{s:'',fx:'',r:1,p:1},parts=m.v?Script.parse(m.text,v):[{text:m.text,s:'',r:1,p:1}];
+      for(let i=0;i<parts.length&&on&&!cut;i++)await readPart(parts[i],m,i);if(on)err()}
+    catch{if(on&&!cut)err('이 기기에서 소리를 내지 못했어요. 카카오톡 같은 앱 안이라면 크롬이나 사파리로 열어 보세요.')}
   }
-  mark();busy=false;
+  mark();$('skip').hidden=true;busy=false;
 }
+function hush(){cut=true;synth?.cancel();Player.stop();audio.forEach(a=>a.wait.splice(0).forEach(f=>f()))}
+$('skip').onclick=hush;
 function mark(id){for(const li of $('log').children)li.classList.toggle('now',!!id&&li.dataset.id===id)}
 function draw(){
   $('log').replaceChildren(...msgs.slice(0,30).map(m=>{
     const li=document.createElement('li'),b=document.createElement('button'),s=document.createElement('span'),t=document.createElement('time');
     s.textContent=m.text;t.textContent=new Date(m.at).toLocaleTimeString('ko-KR',{hour:'numeric',minute:'2-digit'});
-    b.append(s,t);b.onclick=()=>{if(!on)power(true);queue.push(m);run()};
+    b.append(s,t);b.onclick=()=>{if(!on)power(true);else Player.unlock();replay(m)};
     li.dataset.id=m.id;li.append(b);return li}));
+}
+// 다시 듣기: 받아 둔 음성이 없으면 이 기기에서 새로 만들거나 기기 목소리로 읽는다
+function replay(m){
+  const x=Object.assign({},m);if(!audio.has(m.id)||!audio.get(m.id).parts.length){if(engine==='ready'&&m.v.s!==undefined){x.by=me;make(x,true)}else x.by=''}
+  queue.push(x);run();
 }
 async function wake(){try{if(on&&document.visibilityState==='visible')lock=await navigator.wakeLock.request('screen')}catch{}}
 function power(v){
   on=v;$('power').setAttribute('aria-pressed',v);
   $('power').textContent=v?'소리 켜짐 (누르면 꺼져요)':'눌러서 이 기기 소리 켜기';
-  if(v)wake();else{queue=[];synth?.cancel();lock?.release?.().catch(()=>{});lock=null}
+  if(v){Player.unlock();wake()}else{queue=[];hush();lock?.release?.().catch(()=>{});lock=null}
   beat(false,web.connected);count();
 }
 var start=()=>{power(true);queue.push({text:'소리가 켜졌어요'});run()};
@@ -143,43 +234,56 @@ var web={connected:false,es:null,
     const es=this.es=new EventSource(WEB+topic.replace('/','-')+'/sse?since='+(this.last||'12h'));
     es.onopen=()=>{this.connected=true;count();beat(true,true)};
     es.onerror=()=>{this.connected=false;count();if(es.readyState===2&&es===this.es){clearTimeout(this.t);this.t=setTimeout(()=>this.reconnect(),5000)}};
-    es.onmessage=e=>{try{const d=JSON.parse(e.data);if(d.event&&d.event!=='message')return;this.last=d.id;hear(unb64(d.message),true,Date.now()/1000-d.time>60)}catch{}};
+    es.onmessage=e=>{try{const d=JSON.parse(e.data);if(d.event&&d.event!=='message')return;this.last=d.id;const old=Date.now()/1000-d.time>60;
+      if(d.attachment){const u=String(d.attachment.url);if(!old&&u.startsWith(WEB)&&d.attachment.size<2e6)fetch(u).then(r=>r.ok?r.arrayBuffer():0).then(b=>b&&hear(b,true,false)).catch(()=>{});return}
+      hear(unb64(d.message),true,old)}catch{}};
   },
-  async send(b){const c=new AbortController(),t=setTimeout(()=>c.abort(),8000);try{const x=await fetch(WEB+topic.replace('/','-'),{method:'POST',body:b64(b),signal:c.signal,keepalive:true});if(!x.ok)throw 0}finally{clearTimeout(t)}}
+  async send(b){const c=new AbortController(),t=setTimeout(()=>c.abort(),8000);try{const big=b.length>2800,x=await fetch(WEB+topic.replace('/','-')+(big?'?filename=a.bin':''),{method:'POST',body:big?new Blob([b]):b64(b),signal:c.signal,keepalive:!big});if(!x.ok)throw 0}finally{clearTimeout(t)}}
 };
-async function seal(o){
-  const iv=crypto.getRandomValues(new Uint8Array(12)),c=new Uint8Array(await crypto.subtle.encrypt({name:'AES-GCM',iv},key,enc.encode(JSON.stringify(o))));
+var seal=o=>sealBytes(enc.encode(JSON.stringify(o)));
+async function sealBytes(raw){
+  const iv=crypto.getRandomValues(new Uint8Array(12)),c=new Uint8Array(await crypto.subtle.encrypt({name:'AES-GCM',iv},key,raw));
   const out=new Uint8Array(12+c.length);out.set(iv);out.set(c,12);return out;
 }
-var open_=async b=>JSON.parse(dec.decode(await crypto.subtle.decrypt({name:'AES-GCM',iv:b.slice(0,12)},key,b.slice(12))));
+var open_=async b=>{
+  const x=new Uint8Array(await crypto.subtle.decrypt({name:'AES-GCM',iv:b.slice(0,12)},key,b.slice(12)));if(x[0]!==0xA7)return JSON.parse(dec.decode(x));
+  const n=x[1]<<8|x[2],o=JSON.parse(dec.decode(x.subarray(3,3+n)));o.data=x.slice(3+n);return o;
+};
 var live=()=>links.filter(c=>c.connected), any=()=>live().length>0||web.connected;
-async function cast(o,viaWeb){
-  const b=await seal(o);
+// 음성은 [0xA7][머리글 길이 2바이트][머리글 JSON][MP3]로 묶어 통째로 암호화한다
+var castAudio=async(id,i,b)=>{const h=enc.encode(JSON.stringify({k:'aud',from:me,id,i,ok:!!b})),n=b?b.length:0,x=new Uint8Array(3+h.length+n);x[0]=0xA7;x[1]=h.length>>8;x[2]=h.length&255;x.set(h,3);if(b)x.set(b,3+h.length);return ship(await sealBytes(x),needWeb())};
+async function cast(o,viaWeb){return ship(await seal(o),viaWeb)}
+function ship(b,viaWeb){
   return Promise.any([...(viaWeb?[web.send(b)]:[]),...live().map(c=>new Promise((ok,no)=>c.publish(topic,b,{qos:1},e=>e?no(e):ok()))),new Promise((_,no)=>setTimeout(no,8000))]);
 }
 var webBeat=0;
-var beat=(hi,viaWeb)=>{if(viaWeb)webBeat=Date.now();if(key&&(viaWeb||live().length))cast({k:'on',from:me,on,hi:!!hi},viaWeb).catch(()=>{})};
+var beat=(hi,viaWeb)=>{if(viaWeb)webBeat=Date.now();if(key&&(viaWeb||live().length))cast({k:'on',from:me,on,hi:!!hi,eng:engine==='ready'},viaWeb).catch(()=>{})};
 function count(){
   const now=Date.now();peers.forEach((v,p)=>{if(now-v.t>(v.web?1200000:50000))peers.delete(p)});
   $('net').textContent=any()?`${peers.size+1}대 접속, ${[...peers.values()].filter(x=>x.on).length+(on?1:0)}대 소리 켜짐`:'연결하는 중…';
+  voices();
   sync();
 }
 function take(m,quiet){
   if(!m||typeof m.id!=='string'||typeof m.text!=='string'||!Number.isFinite(m.at)||seen.has(m.id))return;
-  seen.add(m.id);m={id:m.id,text:m.text.slice(0,500),at:m.at,v:tidy(m.v)};
+  seen.add(m.id);m={id:m.id,text:m.text.slice(0,500),at:m.at,v:tidy(m.v),by:typeof m.by==='string'?m.by.slice(0,40):''};
   msgs.push(m);msgs.sort((a,b)=>b.at-a.at);msgs=msgs.slice(0,30);draw();
-  store.set('log-'+topic,JSON.stringify(msgs));
+  store.set('log-'+topic,JSON.stringify(msgs.map(x=>Object.assign({},x,{by:''}))));
   if(on&&!quiet&&Date.now()-m.at<FRESH){queue.push(m);run()}
 }
+var served=new Set();
+function serve(m){if(served.has(m.id)||typeof m.text!=='string')return;served.add(m.id);make({id:m.id,text:m.text.slice(0,500),v:tidy(m.v)})}
 var reply;
 async function hear(b,viaWeb,old){
   let o;try{o=await open_(new Uint8Array(b))}catch{return}
   if(!o||o.from===me)return;
-  if(o.k==='msg')take(o.m);
+  if(o.k==='msg'){take(o.m);if(o.m&&o.m.by===me&&!old&&engine==='ready')serve(o.m)}
+  if(o.k==='ask'&&o.to===me&&!old&&engine==='ready'&&o.m&&typeof o.m.id==='string')serve(o.m);
+  if(o.k==='aud'&&typeof o.id==='string'&&o.i>=0&&o.i<24)put(o.id,o.i,o.ok&&o.data.length?o.data:null);
   if(o.k==='log'&&Array.isArray(o.list))for(const m of o.list.slice(0,20).reverse())take(m);
   if(o.k==='on'&&!old){
     if(o.bye)peers.delete(o.from);
-    else{const was=peers.get(o.from),near=!!was&&!was.web&&Date.now()-was.t<50000;peers.set(o.from,{t:Date.now(),on:o.on===true,web:!!viaWeb&&!near})}
+    else{const was=peers.get(o.from),near=!!was&&!was.web&&Date.now()-was.t<50000;peers.set(o.from,{t:Date.now(),on:o.on===true,eng:o.eng===true,web:!!viaWeb&&!near})}
     count();
     if(o.hi){ // 새로 들어온(또는 다시 연결된) 기기에 최근 메시지를 알려준다
       clearTimeout(reply);reply=setTimeout(()=>{beat(false,viaWeb);if(msgs.length)cast({k:'log',from:me,list:msgs.slice(0,20)}).catch(()=>{})},200+Math.random()*600);
@@ -193,8 +297,8 @@ $('f').onsubmit=async e=>{
   e.preventDefault();const text=$('text').value.trim();if($('send').disabled)return;
   if(!on&&!offByHand)start();
   sending=true;$('text').value='';sync();err();
-  const m={id:failed?.text===text?failed.id:rid(),text,at:Date.now(),v:style()};
-  try{await cast({k:'msg',from:me,m},true);failed=null;take(m)}
+  const m={id:failed?.text===text?failed.id:rid(),text,at:Date.now(),v:style(),by:/./.test(maker())?maker():''};
+  try{await cast({k:'msg',from:me,m},true);failed=null;take(m);if(m.by===me)serve(m)}
   catch{failed=m;if(!$('text').value)$('text').value=text;err('보내지 못했어요. 잠시 후 다시 눌러 주세요.')}
   sending=false;sync();
 };
@@ -206,6 +310,17 @@ document.addEventListener('visibilitychange',()=>{
 });
 addEventListener('pagehide',()=>{if(key)cast({k:'on',from:me,bye:true},true).catch(()=>{})});
 addEventListener('hashchange',()=>location.reload());
+
+/* 문장에 끼워 넣는 버튼 */
+var insert=t=>{const e=$('text'),a=e.selectionStart??e.value.length,b=e.selectionEnd??a;e.value=(e.value.slice(0,a)+t+' '+e.value.slice(b)).slice(0,500);const c=a+t.length+1;try{e.setSelectionRange(c,c)}catch{}sync()};
+[['목소리',Object.keys(Script.VOICES),'[]'],['효과',[...Script.EFFECTS,'효과끄기'],'[]'],['속도',Object.keys(Script.PACE),'[]'],['효과음',Script.SOUNDS,'()']].forEach(([h,list,w])=>{
+  const t=document.createElement('h3'),d=document.createElement('div');t.textContent=h;
+  d.append(...list.map(n=>{const b=document.createElement('button');b.type='button';b.textContent=n;b.onclick=()=>{insert(w[0]+n+w[1]);if(h==='효과음'){Player.unlock();Player.sound(n)}};return b}));$('chips').append(t,d)});
+voices();if(synth)synth.onvoiceschanged=voices;
+[500,1500,4000].forEach(t=>setTimeout(voices,t));
+// 지난번에 켜 둔 기기는 자동으로 다시 켠다. 켜다가 페이지가 죽었던 기기는 자동으로 켜지 않는다
+if(store.get('engTry')){store.set('engTry','');store.set('eng','');$('proText').textContent='지난번에 켜다가 멈췄어요. 메모리가 부족한 기기일 수 있으니 다른 기기에서 켜는 걸 추천해요.'}
+else if(store.get('eng'))engineOn();
 
 /* 새 버전 확인: 소리를 안 켰고 쓰던 글이 없으면 조용히 새로고침 */
 var ver;
