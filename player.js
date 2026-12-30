@@ -34,11 +34,27 @@ var decode=b=>new Promise((ok,no)=>{var c=b.buffer.slice(b.byteOffset,b.byteOffs
 var has=(o,k)=>Object.prototype.hasOwnProperty.call(o,k);
 function hold(sec,stoppers){return new Promise(ok=>{
   var e={stop(){clearTimeout(t);stoppers.forEach(x=>{try{x.stop()}catch(_){}});playing=playing.filter(x=>x!==e);ok()}},t=setTimeout(()=>e.stop(),sec*1000);playing.push(e)})}
+// 음높이는 그대로 두고 길이만 k배로 바꾼다 (WSOLA)
+function stretch(x,sr,k){
+  if(Math.abs(k-1)<.02)return x;
+  var N=(sr*.036|0)&~1,H=N/2,R=sr*.009|0,n=Math.max(N,Math.floor(x.length*k)),y=new Float32Array(n+N),w=new Float32Array(N),i,pos=0;
+  for(i=0;i<N;i++)w[i]=.5-.5*Math.cos(2*Math.PI*i/N);
+  for(var o=0;o<n;o+=H){
+    var want=Math.round(o/k),best=want;
+    if(o){var top=-1e9,next=pos+H; // 앞 조각에 가장 자연스럽게 이어지는 자리를 찾는다
+      for(var d=-R;d<=R;d+=4){var c=want+d,a=0,e=1e-6;if(c<0||c+H>x.length||next+H>x.length)continue;for(i=0;i<H;i+=6){a+=x[c+i]*x[next+i];e+=x[c+i]*x[c+i]}a/=Math.sqrt(e);if(a>top){top=a;best=c}}}
+    pos=Math.max(0,best);for(i=0;i<N&&pos+i<x.length;i++)y[o+i]+=x[pos+i]*(o||i>=H?w[i]:1);
+  }
+  return y.subarray(0,n);
+}
 async function play(bytes,o){
-  if(!unlock())throw 0;var buf=await decode(bytes);
-  var s=ctx.createBufferSource(),live=[],bus=G(1);s.buffer=buf;s.playbackRate.value=o.rate;bus.connect(out);
-  var tail=(has(FX,o.fx)?FX[o.fx]:FX[''])(s,bus,live,s);live.forEach(x=>x.start());s.start();
-  await hold(buf.duration/o.rate+tail+.05,[s].concat(live,{stop(){bus.disconnect()}}));
+  if(!unlock())throw 0;var buf=await decode(bytes),x=stretch(buf.getChannelData(0),buf.sampleRate,o.rate/o.tempo);
+  // 목소리마다 다른 크기를 고르게 맞춘다
+  var sum=0,cnt=0,peak=.01,i,a;for(i=0;i<x.length;i++){a=Math.abs(x[i]);if(a>peak)peak=a;if(a>.01){sum+=a*a;cnt++}}
+  var b=ctx.createBuffer(1,x.length,buf.sampleRate);b.getChannelData(0).set(x);
+  var s=ctx.createBufferSource(),live=[],bus=G(1),level=G(Math.min(.95/peak,.14/(Math.sqrt(sum/(cnt||1))||1)));s.buffer=b;s.playbackRate.value=o.rate;s.connect(level);bus.connect(out);
+  var tail=(has(FX,o.fx)?FX[o.fx]:FX[''])(level,bus,live,s);live.forEach(z=>z.start());s.start();
+  await hold(b.duration/o.rate+tail+.05,[s].concat(live,{stop(){bus.disconnect()}}));
 }
 function hiss(){if(!noise){noise=ctx.createBuffer(1,ctx.sampleRate*2,ctx.sampleRate);for(var d=noise.getChannelData(0),i=0;i<d.length;i++)d[i]=Math.random()*2-1}var s=ctx.createBufferSource();s.buffer=noise;s.loop=true;return s}
 async function sound(name){
@@ -56,9 +72,8 @@ async function sound(name){
   if(name==='삐'){var o=osc('sine',1000),g=G(.35);link(o,g,bus);o.start(t);o.stop(t+.7);all.push(o);len=.8}
   if(name==='심장'){for(i=0;i<3;i++){tone(t+i*.85,75,.16,'sine',1,45);tone(t+i*.85+.24,62,.2,'sine',.8,40)}len=2.6}
   if(name==='사이렌'){for(i=0;i<3;i++){tone(t+i*.8,620,.4,'triangle',.4,1150);tone(t+i*.8+.4,1150,.4,'triangle',.4,620)}len=2.5}
-  if(name==='쉼')len=.7;
   await hold(len,all.concat({stop(){bus.disconnect()}}));
 }
 function stop(){playing.slice().forEach(p=>p.stop())}
-window.Player={unlock,play,sound,stop,volume(v){if(ctx)out.gain.value=v}};
+window.Player={unlock,play,sound,stop};
 })();
